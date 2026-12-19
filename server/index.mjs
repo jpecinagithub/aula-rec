@@ -83,20 +83,22 @@ export function loadConfig(overrides = {}) {
   };
 }
 
-/** Hash scrypt con formato `scrypt$N$r$p$sal$hash` (base64url). */
+/** Hash scrypt con formato `scrypt:N:r:p:sal:hash` (base64url).
+ * Separador ':' a propósito: con '$', Docker Compose y systemd
+ * interpolarían partes del hash como variables al leer el .env. */
 export function hashPassword(password) {
   return new Promise((resolve, reject) => {
     const salt = randomBytes(16);
     scrypt(password, salt, 64, { N: 16384, r: 8, p: 1 }, (err, key) => {
       if (err) reject(err);
-      else resolve(`scrypt$16384$8$1$${salt.toString('base64url')}$${key.toString('base64url')}`);
+      else resolve(`scrypt:16384:8:1:${salt.toString('base64url')}:${key.toString('base64url')}`);
     });
   });
 }
 
 function verifyPasswordHash(password, stored) {
   return new Promise((resolve) => {
-    const parts = String(stored).split('$');
+    const parts = String(stored).split(/[:$]/); // ':' actual; '$' de versiones previas
     if (parts.length !== 6 || parts[0] !== 'scrypt') return resolve(false);
     const [, n, r, p, saltB64, hashB64] = parts;
     const expected = Buffer.from(hashB64, 'base64url');

@@ -44,7 +44,7 @@ if [ ! -f .env ]; then
       const salt = randomBytes(16);
       scrypt(password, salt, 64, { N: 16384, r: 8, p: 1 }, (err, key) => {
         if (err) { console.error(err); process.exit(1); }
-        console.log("scrypt$16384$8$1$" + salt.toString("base64url") + "$" + key.toString("base64url"));
+        console.log("scrypt:16384:8:1:" + salt.toString("base64url") + ":" + key.toString("base64url"));
       });
     });
   ')"
