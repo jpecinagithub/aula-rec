@@ -1,0 +1,34 @@
+# AulaRec con systemd (alternativa a Docker; requiere Node >= 20 en el host).
+# Instalación:
+#   sudo useradd --system --home /opt/aula-rec --shell /usr/sbin/nologin aula-rec
+#   sudo mkdir -p /opt/aula-rec /var/lib/aula-rec
+#   # copia el proyecto a /opt/aula-rec, compila (npm ci && npm run build)
+#   # crea /opt/aula-rec/.env con AULAREC_PASSWORD_HASH (npm run hash-password)
+#   sudo chown -R aula-rec:aula-rec /opt/aula-rec /var/lib/aula-rec
+#   sudo cp deploy/aula-rec.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now aula-rec
+[Unit]
+Description=AulaRec — grabador de pantalla con historial privado
+After=network.target
+
+[Service]
+Type=simple
+User=aula-rec
+Group=aula-rec
+WorkingDirectory=/opt/aula-rec
+EnvironmentFile=/opt/aula-rec/.env
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=DATA_DIR=/var/lib/aula-rec
+Environment=STATIC_DIR=/opt/aula-rec/dist
+ExecStart=/usr/bin/node server/index.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/aula-rec
+
+[Install]
+WantedBy=multi-user.target

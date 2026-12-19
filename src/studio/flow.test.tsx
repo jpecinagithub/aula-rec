@@ -14,6 +14,12 @@ import type { StudioValue } from './StudioContext.tsx';
 import { PRESETS } from './types.ts';
 
 vi.mock('../lib/analytics.ts', () => ({ trackEvent: vi.fn() }));
+// El guardado en el historial se simula: estos tests son del flujo de grabación.
+vi.mock('../services/history.ts', () => ({
+  uploadVideo: vi.fn(async () => ({ id: '00000000-0000-4000-8000-000000000001' })),
+  makeThumbnail: vi.fn(async () => null),
+  uploadThumbnail: vi.fn(async () => undefined),
+}));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 

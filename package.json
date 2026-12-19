@@ -1,19 +1,22 @@
 {
   "name": "aula-rec",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "vitest run",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "node server/index.mjs",
+    "hash-password": "node scripts/hash-password.mjs",
+    "test:server": "node --test server/index.test.mjs",
+    "test:all": "npm test && npm run test:server"
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
-    "@vercel/analytics": "^2.0.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
@@ -27,5 +30,9 @@
     "typescript": "~6.0.2",
     "vite": "^8.3.0",
     "vitest": "^5.0.3"
+  },
+  "description": "AulaRec \u2014 grabador de pantalla con historial privado en tu servidor (Oracle)",
+  "engines": {
+    "node": ">=20"
   }
 }

@@ -30,9 +30,20 @@ import type { CameraError } from '../services/camera.ts';
 import type { MicError } from '../services/audio.ts';
 import { filenameFor } from '../lib/format.ts';
 import { trackEvent } from '../lib/analytics.ts';
+import { makeThumbnail, uploadThumbnail, uploadVideo } from '../services/history.ts';
+import type { UploadMeta } from '../services/history.ts';
 import type { SupportReport } from '../services/browserSupport.ts';
 
 export type ScreenMode = 'full' | 'region';
+
+/** Estado del guardado automático en el historial del servidor. */
+export interface SaveState {
+  state: 'idle' | 'saving' | 'saved' | 'error';
+  progress: number;
+  message: string | null;
+  videoId: string | null;
+}
+const SAVE_IDLE: SaveState = { state: 'idle', progress: 0, message: null, videoId: null };
 
 export interface StudioValue {
   status: AppStatus;
@@ -60,6 +71,8 @@ export interface StudioValue {
   exportProgress: number | null;
   downloadUrl: string | null;
   downloadName: string;
+  recordingSave: SaveState;
+  exportSave: SaveState;
   portalTarget: HTMLElement | null;
 
   // Hooks expuestos
@@ -111,6 +124,10 @@ export interface StudioValue {
   applyTrim: (start: number, end: number) => void;
   startExport: (preset: OutputPreset) => void;
   downloadExport: () => void;
+  retrySaveRecording: () => void;
+  retrySaveExport: () => void;
+  openHistory: () => void;
+  closeHistory: () => void;
   resetAll: () => void;
   dismissNotice: () => void;
   dismissError: () => void;
@@ -182,6 +199,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [downloadName, setDownloadName] = useState('');
+  const [recordingSave, setRecordingSave] = useState<SaveState>(SAVE_IDLE);
+  const [exportSave, setExportSave] = useState<SaveState>(SAVE_IDLE);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
   const cropRef = useRef(crop);
@@ -189,6 +208,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const cameraSettingsRef = useRef(camera);
   cameraSettingsRef.current = camera;
   const previewBlobRef = useRef<Blob | null>(null);
+  const exportBlobRef = useRef<Blob | null>(null);
+  const exportMetaRef = useRef<UploadMeta | null>(null);
+  const historyReturnRef = useRef<AppStatus>('idle');
+  const saveInFlightRef = useRef<Set<string>>(new Set());
   const composedStreamRef = useRef<MediaStream | null>(null);
   const masterCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const choiceRef = useRef<RecorderChoice | null>(null);
@@ -219,6 +242,55 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     comp.attachScreen(screen.videoRef.current);
     comp.attachCamera(cameraH.videoRef.current);
   }, [compositorRef, screen, cameraH]);
+
+
+  // — Guardado automático en el historial (servidor propio) —
+  const saveToHistory = useCallback(
+    async (kind: 'recording' | 'export', blob: Blob, meta: UploadMeta) => {
+      if (saveInFlightRef.current.has(kind)) return;
+      saveInFlightRef.current.add(kind);
+      const setSave = kind === 'recording' ? setRecordingSave : setExportSave;
+      setSave({ state: 'saving', progress: 0, message: null, videoId: null });
+      try {
+        const video = await uploadVideo(blob, meta, (ratio) =>
+          setSave((prev) => ({ ...prev, state: 'saving', progress: ratio })),
+        );
+        // Miniatura: si falla, el vídeo ya está guardado igualmente.
+        try {
+          const thumb = await makeThumbnail(blob);
+          if (thumb) await uploadThumbnail(video.id, thumb);
+        } catch {
+          /* sin miniatura */
+        }
+        setSave({ state: 'saved', progress: 1, message: null, videoId: video.id });
+      } catch (e) {
+        setSave({
+          state: 'error',
+          progress: 0,
+          message: e instanceof Error ? e.message : 'No se pudo guardar en tu servidor.',
+          videoId: null,
+        });
+      } finally {
+        saveInFlightRef.current.delete(kind);
+      }
+    },
+    [],
+  );
+
+  const saveRecording = useCallback(
+    (blob: Blob, m: RecordingMeta) => {
+      const now = new Date();
+      void saveToHistory('recording', blob, {
+        title: `Grabación ${now.toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+        kind: 'recording',
+        durationMs: m.durationMs,
+        width: m.width,
+        height: m.height,
+        filename: filenameFor(now, m.container),
+      });
+    },
+    [saveToHistory],
+  );
 
   // — Finalización (definida pronto: la usan los handlers de 'ended') —
   const finishRecording = useCallback(
@@ -285,6 +357,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       trackEvent('recording_completed');
       setStatus('preview');
+      // Al historial de tu servidor, sin esperar a la exportación.
+      saveRecording(blob, m);
     },
     [
       recordedSoFar,
@@ -294,6 +368,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       detach,
       recorder,
       previewUrl,
+      saveRecording,
     ],
   );
   const finishRef = useRef(finishRecording);
@@ -654,7 +729,30 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         });
         if (downloadUrl) URL.revokeObjectURL(downloadUrl);
         setDownloadUrl(URL.createObjectURL(result.blob));
-        setDownloadName(filenameFor(new Date(), result.ext));
+        const exportName = filenameFor(new Date(), result.ext);
+        setDownloadName(exportName);
+        exportBlobRef.current = result.blob;
+        exportMetaRef.current = {
+          title: `Exportación ${preset.name} · ${new Date().toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+          kind: 'export',
+          preset: preset.name,
+          durationMs: Math.max(0, (trim.end - trim.start) * 1000),
+          width: preset.width,
+          height: preset.height,
+          filename: exportName,
+        };
+        if (result.blob === blob) {
+          // Descarga directa sin procesar: es el mismo archivo que la
+          // grabación original, que ya se guardó en el historial.
+          setExportSave({
+            state: 'saved',
+            progress: 1,
+            message: 'Ya está en tu historial como grabación original.',
+            videoId: null,
+          });
+        } else {
+          void saveToHistory('export', result.blob, exportMetaRef.current);
+        }
         trackEvent('export_completed');
         trackEvent(result.ext === 'mp4' ? 'export_format_mp4' : 'export_format_webm');
         setStatus('completed');
@@ -666,7 +764,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setStatus('preview');
       }
     },
-    [meta, trim, downloadUrl],
+    [meta, trim, downloadUrl, saveToHistory],
   );
 
   const downloadExport = useCallback(() => {
@@ -679,6 +777,28 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     a.remove();
   }, [downloadUrl, downloadName]);
 
+
+  const retrySaveRecording = useCallback(() => {
+    if (previewBlobRef.current && meta) saveRecording(previewBlobRef.current, meta);
+  }, [meta, saveRecording]);
+
+  const retrySaveExport = useCallback(() => {
+    if (exportBlobRef.current && exportMetaRef.current) {
+      void saveToHistory('export', exportBlobRef.current, exportMetaRef.current);
+    }
+  }, [saveToHistory]);
+
+  const openHistory = useCallback(() => {
+    const st = statusRef.current;
+    historyReturnRef.current = st === 'preview' || st === 'completed' ? st : 'idle';
+    setStatus('history');
+  }, []);
+
+  const closeHistory = useCallback(() => {
+    const back = historyReturnRef.current;
+    setStatus(back !== 'idle' && previewBlobRef.current ? back : 'idle');
+  }, []);
+
   const resetAll = useCallback(() => {
     recorder.discard();
     screen.stop();
@@ -690,6 +810,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     if (downloadUrl) URL.revokeObjectURL(downloadUrl);
     previewBlobRef.current = null;
+    exportBlobRef.current = null;
+    exportMetaRef.current = null;
+    setRecordingSave(SAVE_IDLE);
+    setExportSave(SAVE_IDLE);
     setPreviewUrl(null);
     setDownloadUrl(null);
     setMeta(null);
@@ -741,6 +865,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       exportProgress,
       downloadUrl,
       downloadName,
+      recordingSave,
+      exportSave,
       portalTarget,
       screenActive: screen.active,
       screenHasSystemAudio: screen.hasSystemAudio,
@@ -787,6 +913,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       applyTrim,
       startExport,
       downloadExport,
+      retrySaveRecording,
+      retrySaveExport,
+      openHistory,
+      closeHistory,
       resetAll,
       dismissNotice,
       dismissError,
@@ -795,11 +925,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       status, support, wizardStep, screenMode, crop, camera, cameraDeviceId, micDeviceId,
       micSkipped, systemAudio, outWidth, outHeight, fps, quality, youtubeMode, showCropEditor,
       recordedMs, meta, previewUrl, notice, error, trim, exportProgress, downloadUrl,
-      downloadName, portalTarget, screen, cameraH, mic, startWizard, requestScreen, setScreenMode,
+      downloadName, recordingSave, exportSave, portalTarget, screen, cameraH, mic, startWizard, requestScreen, setScreenMode,
       setCrop, requestCamera, patchCamera, requestMic, skipMic, setSystemAudio, setOutSize,
       setFps, setYoutubeMode, goToSetup, backToWizard, getMasterCanvas, startCountdown, beginRecording,
       pauseRecording, resumeRecording, finishRecording, cancelRecording, applyTrim, startExport,
-      downloadExport, resetAll, dismissNotice, dismissError,
+      downloadExport, retrySaveRecording, retrySaveExport, openHistory, closeHistory, resetAll, dismissNotice, dismissError,
     ],
   );
 

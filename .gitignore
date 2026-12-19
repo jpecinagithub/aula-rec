@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# AulaRec en Oracle: datos y secretos locales, nunca a Git
+data/
+.env

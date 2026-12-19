@@ -4,7 +4,7 @@
  * resolución y sin recorte), se descarga tal cual, sin procesar.
  * Fallback: ffmpeg.wasm cargado de forma LAZY (import dinámico + núcleo
  * desde CDN) solo cuando hace falta convertir, recortar o reescalar.
- * Todo ocurre en el navegador; nada se sube a ningún servidor.
+ * La conversión ocurre en el navegador; el resultado se guarda después en el historial del servidor propio.
  */
 import type { Container, OutputPreset, QualityLevel } from '../studio/types.ts';
 import { clamp } from '../lib/format.ts';

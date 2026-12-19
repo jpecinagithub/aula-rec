@@ -1,0 +1,19 @@
+# AulaRec tras Caddy en Oracle (HTTPS automático con Let's Encrypt).
+# Requisito: HTTPS, porque la captura de pantalla/cámara/micrófono del
+# navegador solo funciona en contexto seguro.
+
+# Opción A: ruta dentro de tu dominio actual
+# -> https://jpecina.duckdns.org/aula-rec/
+# (añade este bloque a tu Caddyfile existente, dentro del sitio)
+#
+# jpecina.duckdns.org {
+#     handle_path /aula-rec/* {
+#         reverse_proxy 127.0.0.1:8787
+#     }
+#     # ... el resto de tus servicios ...
+# }
+
+# Opción B: subdominio propio
+# aula-rec.tu-dominio.example {
+#     reverse_proxy 127.0.0.1:8787
+# }

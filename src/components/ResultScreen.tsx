@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useStudio } from '../studio/StudioContext.tsx';
+import type { SaveState } from '../studio/StudioContext.tsx';
 import { PRESETS } from '../studio/types.ts';
 import type { Container, OutputPreset, QualityLevel } from '../studio/types.ts';
 import { formatBytes, formatClock, formatDims, formatDurationShort } from '../lib/format.ts';
@@ -191,6 +192,60 @@ function ExportPanel() {
   );
 }
 
+
+/** Estado del guardado automático en el historial del servidor. */
+function SaveStatus({
+  label,
+  save,
+  onRetry,
+  onOpenHistory,
+}: {
+  label: string;
+  save: SaveState;
+  onRetry: () => void;
+  onOpenHistory: () => void;
+}) {
+  if (save.state === 'idle') return null;
+  const pct = Math.round(save.progress * 100);
+  return (
+    <section className="save-box" aria-label={label} role="status" aria-live="polite">
+      {save.state === 'saving' && (
+        <>
+          <p>
+            <strong>Guardando {label} en tu historial… {pct} %</strong>
+          </p>
+          <div className="progress-track">
+            <div className="progress-fill" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="muted small">No cierres esta pestaña hasta que termine de subirse a tu servidor.</p>
+        </>
+      )}
+      {save.state === 'saved' && (
+        <div className="row save-row">
+          <p className="ok-text">
+            <strong>✓ {label === 'la grabación' ? 'Grabación guardada' : 'Exportación guardada'} en tu historial.</strong>
+            {save.message ? ` ${save.message}` : ''}
+          </p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenHistory}>
+            Ver historial
+          </button>
+        </div>
+      )}
+      {save.state === 'error' && (
+        <div className="row save-row">
+          <p className="error-text">
+            No se pudo guardar {label} en tu servidor. {save.message ?? ''} El vídeo sigue aquí:
+            puedes descargarlo o reintentar.
+          </p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
+            Reintentar guardado
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Pantalla de resultado: "Tu vídeo está listo" + revisión + exportación. */
 export function ResultScreen() {
   const s = useStudio();
@@ -209,9 +264,14 @@ export function ResultScreen() {
           </span>
           <span className="brand-name">AulaRec</span>
         </div>
-        <button type="button" className="btn btn-secondary" onClick={s.resetAll}>
-          Nueva grabación
-        </button>
+        <div className="row">
+          <button type="button" className="btn btn-ghost" onClick={s.openHistory}>
+            Historial
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={s.resetAll}>
+            Nueva grabación
+          </button>
+        </div>
       </header>
 
       <main className="result">
@@ -247,6 +307,13 @@ export function ResultScreen() {
           </div>
         </dl>
 
+        <SaveStatus
+          label="la grabación"
+          save={s.recordingSave}
+          onRetry={s.retrySaveRecording}
+          onOpenHistory={s.openHistory}
+        />
+
         {s.status === 'preview' && (
           <>
             <SimpleTrimmer />
@@ -274,6 +341,14 @@ export function ResultScreen() {
             </button>
             <p className="muted small center">{s.downloadName}</p>
           </div>
+        )}
+        {s.status === 'completed' && (
+          <SaveStatus
+            label="la exportación"
+            save={s.exportSave}
+            onRetry={s.retrySaveExport}
+            onOpenHistory={s.openHistory}
+          />
         )}
       </main>
 

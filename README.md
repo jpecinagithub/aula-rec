@@ -1,10 +1,11 @@
 # AulaRec — Graba tus explicaciones
 
 Web app profesional de **grabación de pantalla** para profesores, formadores, creadores de
-tutoriales y creadores de contenido para YouTube. Funciona **100 % en el navegador** y es
-**serverless**: sin backend, sin base de datos, sin autenticación y sin subir vídeos a ningún
-servidor. Toda la captura, composición, procesamiento y exportación ocurre localmente en el
-ordenador del usuario.
+tutoriales y creadores de contenido para YouTube. La captura, composición, procesamiento y
+exportación ocurren **localmente en el navegador**; al terminar, cada grabación y cada
+exportación se guardan automáticamente en el **historial privado de tu servidor** (Oracle),
+desde donde puedes verlas y descargarlas cuando quieras. Acceso con contraseña: es una
+herramienta de un solo usuario.
 
 Interfaz exclusivamente en **español**.
 
@@ -26,6 +27,10 @@ Interfaz exclusivamente en **español**.
 6. Recorte básico (inicio / final) y **exportación**: YouTube 1080p / 720p, Ligero 480p,
    Shorts 9:16, Cuadrado 1:1 y configuración personalizada. MP4 cuando es posible, WebM como
    alternativa. Descarga directa con nombre `grabacion-AAAA-MM-DD-HHMM.mp4`.
+7. **Historial**: la grabación original se sube a tu servidor en cuanto finaliza (con
+   progreso visible y reintento si falla) y cada exportación distinta también. En
+   **Historial** ves miniatura, fecha, duración, resolución y tamaño; puedes reproducir,
+   descargar, renombrar, buscar y borrar cada vídeo.
 
 ## Instalación
 
@@ -36,8 +41,10 @@ npm install
 ## Desarrollo
 
 ```bash
-npm run dev      # servidor local con HMR
+npm run dev      # interfaz con HMR (proxy /api -> 127.0.0.1:8787)
+AULAREC_PASSWORD=prueba npm start   # servidor + historial en :8787 (tras npm run build)
 npm test         # tests unitarios (vitest)
+npm run test:server  # tests del servidor/historial (node --test)
 npm run lint     # oxlint
 ```
 
@@ -48,15 +55,56 @@ npm run build    # tsc + vite build → dist/
 npm run preview  # previsualizar la build de producción
 ```
 
-## Deploy (Vercel)
+## Despliegue en tu servidor Oracle
 
-1. Importa el repositorio en Vercel (framework: **Vite**).
-2. Sin variables de entorno necesarias.
-3. Activa **Web Analytics** en el dashboard del proyecto (el código ya está integrado).
+La app ya no depende de Vercel: un servidor Node propio (sin dependencias,
+`server/index.mjs`) sirve la interfaz compilada y la API del historial.
+Escucha solo en `127.0.0.1:8787`; el HTTPS lo pone tu proxy inverso
+(**imprescindible**: el navegador solo permite capturar pantalla/cámara/
+micrófono en contexto seguro `https://`).
+
+### Opción recomendada: Docker
+
+```bash
+git clone https://github.com/jpecinagithub/aula-rec.git
+cd aula-rec
+./deploy/install-oracle.sh
+```
+
+El instalador pide tu contraseña (la guarda solo como hash scrypt en `.env`,
+permisos 600), construye la imagen (vale para x86_64 y para el ARM64 de
+Oracle), levanta el contenedor con el historial en `./data` y comprueba
+`/api/health`. Volver a ejecutarlo actualiza la app conservando historial y
+contraseña.
+
+Después añade AulaRec a tu proxy inverso, por ejemplo como ruta de tu dominio
+actual → `https://jpecina.duckdns.org/aula-rec/` (bloque listo en
+`deploy/nginx-aula-rec.conf`; alternativa Caddy en `deploy/Caddyfile.example`).
+La interfaz usa rutas relativas, así que funciona igual en la raíz de un
+subdominio que bajo `/aula-rec/` sin recompilar.
+
+### Alternativa: systemd + Node
+
+Sin Docker: Node ≥ 20 en el host, `npm ci && npm run build`, `.env` con
+`npm run hash-password` y la unidad de `deploy/aula-rec.service`
+(instrucciones dentro del archivo).
+
+### Datos, límites y copias
+
+- Historial en `data/videos/` + índice `data/index.json` (con Docker, volumen
+  `./data`). Borrar desde la interfaz borra también el archivo del disco.
+- Tamaño máximo por vídeo: 4 GiB por defecto
+  (`AULAREC_MAX_UPLOAD_BYTES` en `.env`). A 1080p calidad alta (~12 Mbps),
+  una hora ronda 5,4 GB: sube el límite si grabas clases muy largas.
+- Copia de seguridad: `./scripts/backup.sh [destino]` (tar.gz del historial).
+- Variables: ver `.env.example`. Sin contraseña configurada, el servidor se
+  niega a arrancar: el historial nunca queda abierto.
 
 ## Arquitectura
 
 ```
+server/             # servidor propio Node (sin dependencias): estáticos + API historial
+deploy/             # instalador Oracle, nginx/Caddy, systemd
 src/
 ├── lib/            # format.ts (utilidades puras), analytics.ts (eventos de producto)
 ├── services/       # lógica sin React
@@ -123,17 +171,17 @@ alguna (detalles técnicos solo en consola).
 
 ## Privacidad
 
-> Tus vídeos no se suben a ningún servidor. La grabación y el procesamiento se realizan
-> localmente en tu navegador.
+> Tus vídeos se guardan solo en tu servidor, en tu historial privado. La grabación y el
+> procesamiento se realizan localmente en tu navegador.
 
-Los Blob generados viven solo en memoria / almacenamiento temporal del navegador mientras
-dura la sesión. Analytics registra únicamente eventos de producto (`recording_started`,
-`recording_completed`, `export_started`, …), nunca audio, vídeo, capturas ni nombres de
-archivo.
+Al finalizar, la grabación (y cada exportación) se sube a tu servidor Oracle y queda en tu
+historial, protegido con tu contraseña (sesión con cookie HttpOnly, límite de intentos de
+acceso). No hay analítica ni servicios de terceros. Puedes borrar cualquier vídeo del
+historial y del disco en cualquier momento.
 
 ## Limitaciones honestas
 
-- `ffmpeg.wasm` necesita conexión a internet la primera vez (su núcleo se descarga de un CDN).
+- `ffmpeg.wasm` necesita conexión a internet la primera vez que exportas con conversión (su núcleo se descarga de un CDN); la grabación y la descarga directa no lo necesitan.
 - No hay E2E automatizado del flujo real de captura en este entorno: `getDisplayMedia()`
   requiere interacción humana con el selector del navegador. Verificado: `tsc`, build de
   producción, 18 tests unitarios y revisión del pipeline.

@@ -1,10 +1,8 @@
 /**
- * Métricas de producto con Vercel Web Analytics.
- * SOLO eventos de producto. Nunca se envía audio, vídeo, capturas,
- * nombres de archivo ni contenido de pantalla.
+ * Sin analítica: esta copia de AulaRec vive en el servidor de Jon y no
+ * envía métricas a ningún tercero. Se conserva la firma `trackEvent`
+ * para no tocar el resto del código (y sus tests).
  */
-import { track } from '@vercel/analytics';
-
 export type ProductEvent =
   | 'recording_started'
   | 'recording_completed'
@@ -16,10 +14,6 @@ export type ProductEvent =
   | 'preset_youtube_1080'
   | 'preset_youtube_720';
 
-export function trackEvent(name: ProductEvent): void {
-  try {
-    track(name);
-  } catch {
-    // Analytics no disponible (p. ej. bloqueador): no debe romper la app.
-  }
+export function trackEvent(_name: ProductEvent): void {
+  // Intencionadamente vacío.
 }

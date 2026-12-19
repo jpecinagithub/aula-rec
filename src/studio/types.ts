@@ -2,6 +2,7 @@
 
 export type AppStatus =
   | 'idle'
+  | 'history'
   | 'permissions'
   | 'setup'
   | 'countdown'

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useStudio } from '../studio/StudioContext.tsx';
 import { CompatibilityWarning } from './CompatibilityWarning.tsx';
 import { PrivacyModal } from './PrivacyModal.tsx';
+import { logout } from '../services/history.ts';
 
 /** Ilustración original: pantalla con contenido educativo + profesor circular. */
 function HeroMockup() {
@@ -35,7 +36,7 @@ function HeroMockup() {
 }
 
 export function Home() {
-  const { support, startWizard } = useStudio();
+  const { support, startWizard, openHistory } = useStudio();
   const [showPrivacy, setShowPrivacy] = useState(false);
 
   return (
@@ -47,16 +48,26 @@ export function Home() {
           </span>
           <span className="brand-name">AulaRec</span>
         </div>
-        <nav>
+        <nav className="row">
+          <button type="button" className="btn btn-secondary" onClick={openHistory}>
+            Historial
+          </button>
           <button type="button" className="link-btn" onClick={() => setShowPrivacy(true)}>
             Privacidad
+          </button>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => void logout().then(() => window.location.reload())}
+          >
+            Salir
           </button>
         </nav>
       </header>
 
       <main className="hero">
         <div className="hero-copy">
-          <p className="hero-badge">100 % en tu navegador · Sin instalaciones</p>
+          <p className="hero-badge">En tu navegador · Historial en tu servidor</p>
           <h1>Graba tus explicaciones</h1>
           <p className="hero-sub">
             Captura tu pantalla, tu voz y tu cámara. Crea vídeos listos para YouTube
@@ -71,7 +82,7 @@ export function Home() {
           )}
           <ul className="hero-points">
             <li>Sin instalaciones.</li>
-            <li>Sin subir tus vídeos.</li>
+            <li>Historial en tu servidor.</li>
             <li>Listo para YouTube.</li>
           </ul>
         </div>
@@ -101,8 +112,8 @@ export function Home() {
       <section className="privacy-strip">
         <p>
           <strong>
-            Tus vídeos no se suben a ningún servidor. La grabación y el procesamiento se
-            realizan localmente en tu navegador.
+            La grabación y el procesamiento ocurren en tu navegador. Al terminar, el vídeo se
+            guarda en el historial de tu servidor, protegido con tu contraseña.
           </strong>{' '}
           <button type="button" className="link-btn" onClick={() => setShowPrivacy(true)}>
             Privacidad

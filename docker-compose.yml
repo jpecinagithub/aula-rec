@@ -1,0 +1,25 @@
+# AulaRec en el servidor Oracle de Jon.
+# Uso:  cp .env.example .env   (rellena la contraseña)
+#       docker compose up -d --build
+# Queda escuchando SOLO en 127.0.0.1:8787: el HTTPS lo pone el proxy
+# inverso que ya tengas (nginx/Caddy), ver deploy/.
+services:
+  aula-rec:
+    build: .
+    container_name: aula-rec
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      DATA_DIR: /data
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      # Historial persistente: vídeos + índice. Sobrevive a actualizaciones.
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true

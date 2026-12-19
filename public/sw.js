@@ -1,8 +1,8 @@
 /* AulaRec service worker: la interfaz funciona offline una vez instalada.
    La captura de pantalla depende del navegador y puede no estar disponible offline. */
 
-const CACHE = 'aularec-v1';
-const CORE = ['/', '/index.html', '/manifest.webmanifest'];
+const CACHE = 'aularec-v2';
+const CORE = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -29,12 +29,15 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
-  if (!request.url.startsWith(self.location.origin)) return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  // Historial y sesión: siempre red, jamás caché (datos privados).
+  if (url.pathname.includes('/api/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(() =>
-        caches.match('/index.html').then((r) => r || Promise.reject(new Error('offline'))),
+        caches.match('./index.html').then((r) => r || Promise.reject(new Error('offline'))),
       ),
     );
     return;
