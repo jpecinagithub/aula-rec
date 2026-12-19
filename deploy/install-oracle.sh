@@ -27,6 +27,11 @@ else
 fi
 
 mkdir -p data
+# El contenedor corre como usuario `node` (uid 1000): la carpeta del
+# historial debe pertenecerle o no podrá crear data/videos.
+if [ "$(stat -c %u data)" != "1000" ]; then
+  sudo chown -R 1000:1000 data 2>/dev/null || docker run --rm -v "$PWD/data:/data" node:22-alpine chown -R 1000:1000 /data
+fi
 
 if [ ! -f .env ]; then
   echo "Primera instalación: elige la contraseña de AulaRec (solo la usarás tú)."
