@@ -185,8 +185,8 @@ function ExportPanel() {
         Exportar vídeo
       </button>
       <p className="muted small center">
-        Si tu grabación ya coincide con el preset, la descarga es inmediata. En otro caso se
-        convierte localmente en tu navegador (la primera vez puede tardar un poco).
+        Si tu grabación ya coincide con el preset, la descarga es inmediata. En otro caso la
+        conversión se hace en tu servidor, sin cargar el vídeo en el navegador.
       </p>
     </section>
   );
@@ -234,8 +234,8 @@ function SaveStatus({
       {save.state === 'error' && (
         <div className="row save-row">
           <p className="error-text">
-            No se pudo guardar {label} en tu servidor. {save.message ?? ''} El vídeo sigue aquí:
-            puedes descargarlo o reintentar.
+            No se pudo guardar {label} en tu servidor. {save.message ?? ''} Reintenta el
+            guardado; lo ya subido no se pierde.
           </p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
             Reintentar guardado
@@ -251,7 +251,7 @@ export function ResultScreen() {
   const s = useStudio();
   const meta = s.meta;
 
-  if (!meta || !s.previewUrl) return null;
+  if (!meta) return null;
 
   const pct = s.exportProgress == null ? 0 : Math.round(s.exportProgress * 100);
 
@@ -286,7 +286,14 @@ export function ResultScreen() {
           </div>
         )}
 
-        <video src={s.previewUrl} controls playsInline preload="metadata" className="result-video" aria-label="Vista previa del vídeo grabado" />
+        {s.previewUrl ? (
+          <video src={s.previewUrl} controls playsInline preload="metadata" className="result-video" aria-label="Vista previa del vídeo grabado" />
+        ) : (
+          <p className="notice" role="alert">
+            La grabación está en tu servidor, pero no se pudo cerrar. Reintenta el guardado
+            aquí abajo; si no funciona, podrás recuperarla desde el historial.
+          </p>
+        )}
 
         <dl className="meta-grid">
           <div>
@@ -314,7 +321,7 @@ export function ResultScreen() {
           onOpenHistory={s.openHistory}
         />
 
-        {s.status === 'preview' && (
+        {s.status === 'preview' && s.previewUrl && (
           <>
             <SimpleTrimmer />
             <ExportPanel />

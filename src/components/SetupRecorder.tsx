@@ -3,7 +3,7 @@ import { StageSlot } from './StageSlot.tsx';
 import { AudioMeter } from './AudioMeter.tsx';
 import { CropSelector } from './wizard/CropSelector.tsx';
 import { formatDims } from '../lib/format.ts';
-import { bitrateFor, estimateSizeMB, formatMB, recommendedMaxMinutes } from '../services/recorder.ts';
+import { bitrateFor, estimateSizeMB, formatMB } from '../services/recorder.ts';
 import type { CameraPosition, QualityLevel } from '../studio/types.ts';
 
 const RESOLUTIONS = [
@@ -33,7 +33,6 @@ export function SetupRecorder() {
   const resValue = `${s.outWidth}x${s.outHeight}`;
   const bitrate = bitrateFor(s.quality, s.outWidth, s.outHeight);
   const mbPerMin = estimateSizeMB(bitrate, 1);
-  const maxMin = recommendedMaxMinutes(bitrate);
   const screenVideo = s.screenVideoRef.current;
   const zoneLabel =
     s.screenMode === 'full'
@@ -205,8 +204,10 @@ export function SetupRecorder() {
           <p className="muted small center">
             Verás una cuenta atrás de 3 segundos antes de empezar.
             <br />
-            Tamaño estimado: ~{formatMB(mbPerMin)} por minuto. Para grabaciones de más
-            de {maxMin} min se recomienda bajar la calidad o la resolución.
+            Tamaño estimado: ~{formatMB(mbPerMin)} por minuto
+            (~{formatMB(mbPerMin * 60)} por hora). La grabación se va guardando en tu
+            servidor mientras grabas, así que una hora o más no llena la memoria del
+            navegador.
           </p>
         </div>
       </main>

@@ -112,8 +112,9 @@ export function Home() {
       <section className="privacy-strip">
         <p>
           <strong>
-            La grabación y el procesamiento ocurren en tu navegador. Al terminar, el vídeo se
-            guarda en el historial de tu servidor, protegido con tu contraseña.
+            La grabación se va guardando en tu servidor mientras grabas, trozo a trozo, así
+            que puedes grabar una hora o más sin llenar la memoria del navegador. El
+            historial está protegido con tu contraseña.
           </strong>{' '}
           <button type="button" className="link-btn" onClick={() => setShowPrivacy(true)}>
             Privacidad

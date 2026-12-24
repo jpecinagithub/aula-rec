@@ -1,7 +1,8 @@
 /**
  * RecordingService — envoltura de MediaRecorder con detección de codecs.
- * Usa start(timeslice) para recibir chunks periódicos: las grabaciones
- * largas (5–60 min) no dependen de un único Blob gigantesco en memoria.
+ * Usa start(timeslice) para recibir trozos periódicos. En modo streaming
+ * cada trozo se entrega al servidor y NO se acumula en memoria: así una
+ * grabación de una hora no llena la RAM de la pestaña.
  */
 import type { Container, QualityLevel } from '../studio/types.ts';
 
@@ -48,12 +49,17 @@ export function chooseRecordingMime(preferMp4 = true): RecorderChoice | null {
   return null;
 }
 
-/** Bitrate orientativo según calidad y píxeles (1080p alta ≈ 12 Mbps). */
+/**
+ * Bitrate según calidad y píxeles, pensado para grabar una hora y subirlo
+ * en tiempo real: 1080p alta ≈ 8 Mbps (recomendación de YouTube para
+ * 1080p30), media ≈ 5 Mbps, ligera ≈ 2,5 Mbps. Una hora a 8 Mbps ≈ 3,6 GB
+ * en el servidor, sin acumular nada en la RAM del navegador.
+ */
 export function bitrateFor(quality: QualityLevel, width: number, height: number): number {
   const pixels = Math.max(1, width * height);
-  const base = quality === 'high' ? 12_000_000 : quality === 'medium' ? 6_000_000 : 2_500_000;
+  const base = quality === 'high' ? 8_000_000 : quality === 'medium' ? 5_000_000 : 2_500_000;
   const scaled = Math.round((base * pixels) / (1920 * 1080));
-  return Math.min(20_000_000, Math.max(800_000, scaled));
+  return Math.min(12_000_000, Math.max(800_000, scaled));
 }
 
 /**
@@ -87,11 +93,19 @@ export class ClipRecorder {
   private chunks: BlobPart[] = [];
   private stream: MediaStream;
   private choice: RecorderChoice;
+  private onChunk: ((chunk: Blob) => void) | null;
+  /** Bytes grabados en total (también en modo streaming). */
+  bytesRecorded = 0;
   onError: (e: Error) => void = () => undefined;
 
-  constructor(stream: MediaStream, choice: RecorderChoice) {
+  /**
+   * Con `onChunk`, cada trozo se entrega al instante (subida al servidor)
+   * y no se guarda en memoria. Sin él, se acumula el Blob local de siempre.
+   */
+  constructor(stream: MediaStream, choice: RecorderChoice, onChunk?: (chunk: Blob) => void) {
     this.stream = stream;
     this.choice = choice;
+    this.onChunk = onChunk ?? null;
   }
 
   get state(): 'inactive' | 'recording' | 'paused' {
@@ -110,7 +124,11 @@ export class ClipRecorder {
       videoBitsPerSecond: this.choice.bitsPerSecond,
     });
     rec.ondataavailable = (ev: BlobEvent) => {
-      if (ev.data && ev.data.size > 0) this.chunks.push(ev.data);
+      if (ev.data && ev.data.size > 0) {
+        this.bytesRecorded += ev.data.size;
+        if (this.onChunk) this.onChunk(ev.data);
+        else this.chunks.push(ev.data);
+      }
     };
     rec.onerror = () => {
       this.onError(new Error('MediaRecorder emitió un error durante la grabación'));

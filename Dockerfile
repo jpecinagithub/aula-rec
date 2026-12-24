@@ -13,6 +13,9 @@ ENV NODE_ENV=production \
     DATA_DIR=/data \
     STATIC_DIR=/app/dist
 WORKDIR /app
+# ffmpeg: miniaturas, metadatos y exportación en el servidor (grabaciones
+# largas sin cargar el vídeo en el navegador).
+RUN apk add --no-cache ffmpeg
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
 COPY --from=build /app/package.json ./package.json

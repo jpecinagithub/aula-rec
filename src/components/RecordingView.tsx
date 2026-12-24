@@ -44,7 +44,11 @@ export function RecordingView() {
   const bitrate = bitrateFor(s.quality, s.outWidth, s.outHeight);
   const estMB = estimateSizeMB(bitrate, s.recordedMs / 60000);
   // Aviso consciente de la calidad: a 1080p el peligro llega mucho antes que a 480p.
-  const longWarning = estMB * 1e6 >= RECORDING_WARN_BYTES;
+  // En modo streaming la memoria no es problema: lo que se vigila es la
+  // cola de subida (si tu conexión sube más despacio de lo que grabas).
+  const longWarning = !s.streaming && estMB * 1e6 >= RECORDING_WARN_BYTES;
+  const live = s.uploadLive;
+  const queueWarning = s.streaming && live !== null && live.pendingBytes > 32 * 1024 * 1024;
 
   return (
     <div className="page recording-page">
@@ -67,6 +71,26 @@ export function RecordingView() {
             Ya puedes cambiar a la ventana o pestaña que quieres explicar. Esta barra no
             aparecerá en el vídeo si estás capturando otra pestaña o ventana.
           </p>
+          {s.streaming && live && (
+            <p className="muted" role="status">
+              Guardándose en tu servidor mientras grabas: {formatMB(live.sentBytes / 1e6)} ya
+              subidos
+              {live.pendingBytes > 0 ? ` · ${formatMB(live.pendingBytes / 1e6)} en cola` : ''}.
+              Puedes grabar una hora o más sin llenar la memoria del navegador.
+            </p>
+          )}
+          {live?.retrying && (
+            <p className="warn-text" role="alert">
+              La conexión con tu servidor se ha cortado: la grabación continúa y los trozos se
+              enviarán en cuanto vuelva. No cierres esta pestaña.
+            </p>
+          )}
+          {queueWarning && !live?.retrying && (
+            <p className="warn-text" role="alert">
+              Tu conexión sube más despacio de lo que grabas y la cola crece. Si sigue así,
+              considera bajar la calidad en la próxima grabación.
+            </p>
+          )}
           {longWarning && (
             <p className="warn-text" role="alert">
               Llevas ~{formatMB(estMB)} estimados de vídeo. Las grabaciones muy largas

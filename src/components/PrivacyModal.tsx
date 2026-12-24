@@ -16,15 +16,14 @@ export function PrivacyModal({ onClose }: { onClose: () => void }) {
         <h2 id="privacy-title">Privacidad</h2>
         <p>
           <strong>
-            Tus vídeos se guardan solo en tu servidor, en tu historial privado. La grabación y
-            el procesamiento se realizan localmente en tu navegador.
+            Tus vídeos se guardan solo en tu servidor, en tu historial privado.
           </strong>
         </p>
         <ul className="privacy-list">
           <li>La pantalla, la cámara y el micrófono se capturan en tu ordenador.</li>
-          <li>El vídeo se compone y se graba en la memoria de tu navegador.</li>
+          <li>El vídeo se compone en tu navegador y se va enviando a tu servidor por trozos mientras grabas.</li>
           <li>La exportación (recorte, cambio de tamaño o formato) también ocurre en tu equipo.</li>
-          <li>Al terminar, la grabación (y cada exportación) se sube a tu servidor para tu historial.</li>
+          <li>Al terminar, la grabación queda en tu historial; las exportaciones se convierten también en tu servidor.</li>
           <li>El historial exige tu contraseña: nadie más puede ver ni descargar tus vídeos.</li>
           <li>Puedes borrar cualquier vídeo del historial y del servidor cuando quieras.</li>
           <li>Al cerrar o recargar la página, los datos temporales desaparecen.</li>

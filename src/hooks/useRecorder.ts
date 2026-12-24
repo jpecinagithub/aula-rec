@@ -10,10 +10,16 @@ export function useRecorder() {
   const [recState, setRecState] = useState<RecState>('inactive');
 
   const start = useCallback(
-    (stream: MediaStream, choice: RecorderChoice, onError: (e: Error) => void) => {
-      const rec = new ClipRecorder(stream, choice);
+    (
+      stream: MediaStream,
+      choice: RecorderChoice,
+      onError: (e: Error) => void,
+      onChunk?: (chunk: Blob) => void,
+    ) => {
+      const rec = new ClipRecorder(stream, choice, onChunk);
       rec.onError = onError;
-      rec.start(5000);
+      // Trozos de 2 s en streaming: subida suave y poca cola en memoria.
+      rec.start(onChunk ? 2000 : 5000);
       recorderRef.current = rec;
       setRecState('recording');
     },

@@ -2,12 +2,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { useStudio } from '../studio/StudioContext.tsx';
 import {
   deleteVideo,
+  discardUpload,
   listHistory,
+  listInterruptedUploads,
+  recoverUpload,
   renameVideo,
   thumbnailUrl,
   videoFileUrl,
 } from '../services/history.ts';
-import type { HistoryList, HistoryVideo } from '../services/history.ts';
+import type { HistoryList, HistoryVideo, InterruptedUpload } from '../services/history.ts';
 import { formatBytes, formatClock, formatDims } from '../lib/format.ts';
 
 function formatDate(iso: string): string {
@@ -161,6 +164,8 @@ function VideoCard({
 export function HistoryScreen() {
   const { closeHistory, startWizard } = useStudio();
   const [data, setData] = useState<HistoryList | null>(null);
+  const [interrupted, setInterrupted] = useState<InterruptedUpload[]>([]);
+  const [busyUpload, setBusyUpload] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
 
@@ -168,6 +173,7 @@ export function HistoryScreen() {
     setError(null);
     try {
       setData(await listHistory());
+      setInterrupted(await listInterruptedUploads().catch(() => []));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo cargar el historial.');
     }
@@ -176,6 +182,32 @@ export function HistoryScreen() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const recover = async (u: InterruptedUpload) => {
+    setBusyUpload(u.id);
+    setError(null);
+    try {
+      await recoverUpload(u.id);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo recuperar la grabación.');
+    } finally {
+      setBusyUpload(null);
+    }
+  };
+
+  const discard = async (u: InterruptedUpload) => {
+    if (!window.confirm(`¿Descartar la grabación interrumpida «${u.title}»? Se borrará lo subido al servidor.`)) return;
+    setBusyUpload(u.id);
+    try {
+      await discardUpload(u.id);
+      setInterrupted((list) => list.filter((x) => x.id !== u.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo descartar.');
+    } finally {
+      setBusyUpload(null);
+    }
+  };
 
   const videos = (data?.videos ?? []).filter((v) =>
     v.title.toLocaleLowerCase('es-ES').includes(query.trim().toLocaleLowerCase('es-ES')),
@@ -233,6 +265,43 @@ export function HistoryScreen() {
               Reintentar
             </button>
           </div>
+        )}
+
+        {interrupted.length > 0 && (
+          <section className="save-box" aria-label="Grabaciones interrumpidas">
+            <h2>Grabaciones interrumpidas</h2>
+            <p className="muted">
+              Estas grabaciones se cortaron antes de finalizar (por ejemplo, al cerrar la
+              pestaña), pero lo grabado ya está en tu servidor. Puedes recuperarlas como
+              vídeo normal o descartarlas.
+            </p>
+            {interrupted.map((u) => (
+              <div key={u.id} className="row save-row">
+                <p>
+                  <strong>{u.title}</strong> · {formatDate(u.createdAt)} ·{' '}
+                  {formatBytes(u.receivedBytes)} recibidos
+                </p>
+                <span className="row">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={busyUpload === u.id}
+                    onClick={() => void recover(u)}
+                  >
+                    Recuperar vídeo
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={busyUpload === u.id}
+                    onClick={() => void discard(u)}
+                  >
+                    Descartar
+                  </button>
+                </span>
+              </div>
+            ))}
+          </section>
         )}
 
         {!data && !error && <p className="muted">Cargando tu historial…</p>}

@@ -93,9 +93,15 @@ Sin Docker: Node ≥ 20 en el host, `npm ci && npm run build`, `.env` con
 
 - Historial en `data/videos/` + índice `data/index.json` (con Docker, volumen
   `./data`). Borrar desde la interfaz borra también el archivo del disco.
+- **Grabaciones largas**: la grabación se sube por trozos a tu servidor
+  mientras grabas (sesiones en `data/uploads/`), sin acumularse en la RAM
+  del navegador; la vista previa y la exportación (ffmpeg en el servidor)
+  tampoco cargan el vídeo en la pestaña. Si la pestaña se cierra a mitad,
+  la grabación interrumpida se puede recuperar desde el historial (7 días).
+- Bitrates pensados para una hora: 1080p alta ≈ 8 Mbps (~3,6 GB/hora),
+  media ≈ 5 Mbps, ligera ≈ 2,5 Mbps.
 - Tamaño máximo por vídeo: 4 GiB por defecto
-  (`AULAREC_MAX_UPLOAD_BYTES` en `.env`). A 1080p calidad alta (~12 Mbps),
-  una hora ronda 5,4 GB: sube el límite si grabas clases muy largas.
+  (`AULAREC_MAX_UPLOAD_BYTES` en `.env`; en producción, 8 GiB).
 - Copia de seguridad: `./scripts/backup.sh [destino]` (tar.gz del historial).
 - Variables: ver `.env.example`. Sin contraseña configurada, el servidor se
   niega a arrancar: el historial nunca queda abierto.

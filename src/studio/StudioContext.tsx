@@ -30,8 +30,15 @@ import type { CameraError } from '../services/camera.ts';
 import type { MicError } from '../services/audio.ts';
 import { filenameFor } from '../lib/format.ts';
 import { trackEvent } from '../lib/analytics.ts';
-import { makeThumbnail, uploadThumbnail, uploadVideo } from '../services/history.ts';
-import type { UploadMeta } from '../services/history.ts';
+import {
+  ChunkedUploader,
+  exportOnServer,
+  makeThumbnail,
+  uploadThumbnail,
+  uploadVideo,
+  videoFileUrl,
+} from '../services/history.ts';
+import type { ChunkedProgress, HistoryVideo, UploadMeta } from '../services/history.ts';
 import type { SupportReport } from '../services/browserSupport.ts';
 
 export type ScreenMode = 'full' | 'region';
@@ -73,6 +80,10 @@ export interface StudioValue {
   downloadName: string;
   recordingSave: SaveState;
   exportSave: SaveState;
+  /** Subida en vivo al servidor durante la grabación (modo streaming). */
+  uploadLive: ChunkedProgress | null;
+  /** true si la grabación va por trozos al servidor (sin RAM). */
+  streaming: boolean;
   portalTarget: HTMLElement | null;
 
   // Hooks expuestos
@@ -116,7 +127,7 @@ export interface StudioValue {
   /** Canvas maestro del compositor (un único elemento, propiedad del contexto). */
   getMasterCanvas: () => HTMLCanvasElement;
   startCountdown: () => void;
-  beginRecording: () => void;
+  beginRecording: () => Promise<void>;
   pauseRecording: () => void;
   resumeRecording: () => void;
   finishRecording: (reason?: 'user' | 'screen-stopped' | 'recorder-error') => void;
@@ -201,6 +212,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [downloadName, setDownloadName] = useState('');
   const [recordingSave, setRecordingSave] = useState<SaveState>(SAVE_IDLE);
   const [exportSave, setExportSave] = useState<SaveState>(SAVE_IDLE);
+  const [uploadLive, setUploadLive] = useState<ChunkedProgress | null>(null);
+  const [streaming, setStreaming] = useState(false);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
   const cropRef = useRef(crop);
@@ -215,6 +228,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const composedStreamRef = useRef<MediaStream | null>(null);
   const masterCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const choiceRef = useRef<RecorderChoice | null>(null);
+  const uploaderRef = useRef<ChunkedUploader | null>(null);
+  const serverVideoRef = useRef<HistoryVideo | null>(null);
+  const pendingFinishRef = useRef<{ durationMs: number } | null>(null);
   const outSizeRef = useRef({ w: 1920, h: 1080, fps: 30 });
 
   // — Hooks de captura —
@@ -299,6 +315,67 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (st !== 'recording' && st !== 'paused') return;
       setStatus('processing');
       setNotice(null);
+
+      // Modo streaming: la grabación ya está (casi) en el servidor; solo
+      // falta enviar el último trozo y cerrar la sesión.
+      const uploader = uploaderRef.current;
+      if (uploader) {
+        await recorder.stopAndGetBlob().catch(() => undefined);
+        screen.stop();
+        cameraH.stop();
+        mic.stop();
+        detach();
+        stopStream(composedStreamRef.current);
+        composedStreamRef.current = null;
+        const { w, h } = outSizeRef.current;
+        const durationMs = Math.max(0, Math.round(recordedSoFar()));
+        recSegStartRef.current = 0;
+        recBaseMsRef.current = durationMs;
+        setRecordedMs(durationMs);
+        const mimeType = choiceRef.current?.mimeType || 'video/mp4';
+        try {
+          setRecordingSave({ state: 'saving', progress: 0.95, message: null, videoId: null });
+          const video = await uploader.finish(durationMs);
+          uploaderRef.current = null;
+          pendingFinishRef.current = null;
+          serverVideoRef.current = video;
+          previewBlobRef.current = null;
+          setPreviewUrl(videoFileUrl(video.id));
+          setMeta({
+            durationMs: video.durationMs || durationMs,
+            width: video.width || w,
+            height: video.height || h,
+            mimeType,
+            sizeBytes: video.sizeBytes,
+            container: video.container,
+          });
+          setTrim({ start: 0, end: (video.durationMs || durationMs) / 1000 });
+          setRecordingSave({ state: 'saved', progress: 1, message: null, videoId: video.id });
+          if (reason === 'screen-stopped') {
+            setNotice('Dejaste de compartir la pantalla desde el navegador. Hemos conservado todo lo grabado hasta ese momento.');
+          } else if (reason === 'recorder-error') {
+            setNotice('Ocurrió un problema durante la grabación. Hemos conservado una versión parcial con todo lo capturado.');
+          }
+          trackEvent('recording_completed');
+          setStatus('preview');
+        } catch (e) {
+          // La sesión sigue en el servidor con lo recibido: se puede
+          // reintentar el cierre o recuperarla desde el historial.
+          pendingFinishRef.current = { durationMs };
+          setMeta({
+            durationMs, width: w, height: h, mimeType,
+            sizeBytes: uploader.sentBytes, container: containerOfMime(mimeType),
+          });
+          setTrim({ start: 0, end: durationMs / 1000 });
+          setRecordingSave({
+            state: 'error', progress: 0,
+            message: e instanceof Error ? e.message : 'No se pudo cerrar la grabación en tu servidor.',
+            videoId: null,
+          });
+          setStatus('preview');
+        }
+        return;
+      }
 
       let blob: Blob;
       try {
@@ -613,7 +690,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setStatus('countdown');
   }, []);
 
-  const beginRecording = useCallback(() => {
+  const beginRecording = useCallback(async () => {
     const comp = compositorRef.current;
     if (!comp) {
       setError({
@@ -659,10 +736,40 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const combined = new MediaStream([...videoStream.getVideoTracks(), ...audioTracks]);
     composedStreamRef.current = combined;
 
+    // Sesión de subida por trozos: la grabación va a tu servidor mientras
+    // grabas, sin acumularse en la RAM de la pestaña. Si el servidor no
+    // responde ahora, se graba en local como antes (con su límite de RAM).
+    const now = new Date();
+    const uploader = new ChunkedUploader({
+      title: `Grabación ${now.toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+      kind: 'recording',
+      width: w,
+      height: h,
+      filename: filenameFor(now, choice.container),
+      mimeType: choice.mimeType,
+    });
+    uploader.onProgress = (p) => setUploadLive(p);
+    let onChunk: ((chunk: Blob) => void) | undefined;
+    try {
+      await uploader.start();
+      uploaderRef.current = uploader;
+      serverVideoRef.current = null;
+      setStreaming(true);
+      setUploadLive({ sentBytes: 0, pendingBytes: 0, retrying: false });
+      onChunk = (chunk) => uploader.enqueue(chunk);
+    } catch {
+      uploaderRef.current = null;
+      setStreaming(false);
+      setUploadLive(null);
+      setNotice(
+        'No se pudo contactar con tu servidor: esta grabación se guardará en el navegador y se subirá al terminar. Para grabaciones largas, comprueba la conexión y vuelve a intentarlo.',
+      );
+    }
+
     recorder.start(combined, choice, () => {
       // Error de MediaRecorder: conservar lo grabado hasta ahora.
       void finishRef.current('recorder-error');
-    });
+    }, onChunk);
     recBaseMsRef.current = 0;
     recSegStartRef.current = Date.now();
     setRecordedMs(0);
@@ -686,6 +793,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [recorder]);
 
   const cancelRecording = useCallback(() => {
+    if (uploaderRef.current) {
+      void uploaderRef.current.abort();
+      uploaderRef.current = null;
+    }
+    setStreaming(false);
+    setUploadLive(null);
     recorder.discard();
     screen.stop();
     cameraH.stop();
@@ -706,9 +819,48 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const startExport = useCallback(
     async (preset: OutputPreset) => {
-      const blob = previewBlobRef.current;
       const m = meta;
-      if (!blob || !m) return;
+      if (!m) return;
+      // Grabación en el servidor: la exportación también se hace allí con
+      // ffmpeg, sin cargar el vídeo (que puede pesar GB) en el navegador.
+      const serverVideo = serverVideoRef.current;
+      if (serverVideo) {
+        setStatus('exporting');
+        setExportProgress(0);
+        setError(null);
+        trackEvent('export_started');
+        try {
+          const exportName = filenameFor(new Date(), preset.container);
+          const { video, already } = await exportOnServer(
+            serverVideo.id,
+            preset,
+            trim.start,
+            trim.end,
+            `Exportación ${preset.name} · ${new Date().toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+            exportName,
+            (r) => setExportProgress(r),
+          );
+          setDownloadUrl(videoFileUrl(video.id, true));
+          setDownloadName(video.filename || exportName);
+          exportBlobRef.current = null;
+          exportMetaRef.current = null;
+          setExportSave({
+            state: 'saved',
+            progress: 1,
+            message: already ? 'Ya está en tu historial como grabación original.' : null,
+            videoId: video.id,
+          });
+          trackEvent('export_completed');
+          setStatus('completed');
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : 'La exportación falló en el servidor.';
+          setNotice(`No se pudo exportar: ${msg} Tu grabación sigue guardada en tu historial.`);
+          setStatus('preview');
+        }
+        return;
+      }
+      const blob = previewBlobRef.current;
+      if (!blob) return;
       setStatus('exporting');
       setExportProgress(0);
       setError(null);
@@ -779,6 +931,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
 
   const retrySaveRecording = useCallback(() => {
+    const uploader = uploaderRef.current;
+    if (uploader && pendingFinishRef.current) {
+      const { durationMs } = pendingFinishRef.current;
+      setRecordingSave({ state: 'saving', progress: 0.95, message: null, videoId: null });
+      uploader
+        .finish(durationMs)
+        .then((video) => {
+          uploaderRef.current = null;
+          pendingFinishRef.current = null;
+          serverVideoRef.current = video;
+          setPreviewUrl(videoFileUrl(video.id));
+          setMeta((prev) =>
+            prev ? { ...prev, durationMs: video.durationMs || prev.durationMs, sizeBytes: video.sizeBytes } : prev,
+          );
+          setRecordingSave({ state: 'saved', progress: 1, message: null, videoId: video.id });
+        })
+        .catch((e: unknown) =>
+          setRecordingSave({
+            state: 'error', progress: 0,
+            message: e instanceof Error ? e.message : 'No se pudo cerrar la grabación en tu servidor.',
+            videoId: null,
+          }),
+        );
+      return;
+    }
     if (previewBlobRef.current && meta) saveRecording(previewBlobRef.current, meta);
   }, [meta, saveRecording]);
 
@@ -796,7 +973,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const closeHistory = useCallback(() => {
     const back = historyReturnRef.current;
-    setStatus(back !== 'idle' && previewBlobRef.current ? back : 'idle');
+    setStatus(back !== 'idle' && (previewBlobRef.current || serverVideoRef.current) ? back : 'idle');
   }, []);
 
   const resetAll = useCallback(() => {
@@ -809,6 +986,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     composedStreamRef.current = null;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    if (uploaderRef.current) {
+      void uploaderRef.current.abort();
+      uploaderRef.current = null;
+    }
+    serverVideoRef.current = null;
+    pendingFinishRef.current = null;
+    setStreaming(false);
+    setUploadLive(null);
     previewBlobRef.current = null;
     exportBlobRef.current = null;
     exportMetaRef.current = null;
@@ -867,6 +1052,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       downloadName,
       recordingSave,
       exportSave,
+      uploadLive,
+      streaming,
       portalTarget,
       screenActive: screen.active,
       screenHasSystemAudio: screen.hasSystemAudio,
@@ -925,7 +1112,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       status, support, wizardStep, screenMode, crop, camera, cameraDeviceId, micDeviceId,
       micSkipped, systemAudio, outWidth, outHeight, fps, quality, youtubeMode, showCropEditor,
       recordedMs, meta, previewUrl, notice, error, trim, exportProgress, downloadUrl,
-      downloadName, recordingSave, exportSave, portalTarget, screen, cameraH, mic, startWizard, requestScreen, setScreenMode,
+      downloadName, recordingSave, exportSave, uploadLive, streaming, portalTarget, screen, cameraH, mic, startWizard, requestScreen, setScreenMode,
       setCrop, requestCamera, patchCamera, requestMic, skipMic, setSystemAudio, setOutSize,
       setFps, setYoutubeMode, goToSetup, backToWizard, getMasterCanvas, startCountdown, beginRecording,
       pauseRecording, resumeRecording, finishRecording, cancelRecording, applyTrim, startExport,

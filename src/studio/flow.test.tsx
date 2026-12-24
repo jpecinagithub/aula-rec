@@ -15,11 +15,44 @@ import { PRESETS } from './types.ts';
 
 vi.mock('../lib/analytics.ts', () => ({ trackEvent: vi.fn() }));
 // El guardado en el historial se simula: estos tests son del flujo de grabación.
-vi.mock('../services/history.ts', () => ({
-  uploadVideo: vi.fn(async () => ({ id: '00000000-0000-4000-8000-000000000001' })),
-  makeThumbnail: vi.fn(async () => null),
-  uploadThumbnail: vi.fn(async () => undefined),
-}));
+vi.mock('../services/history.ts', () => {
+  const video = {
+    id: '00000000-0000-4000-8000-000000000001',
+    title: 'Grabación de prueba',
+    kind: 'recording',
+    preset: null,
+    createdAt: new Date().toISOString(),
+    durationMs: 61000,
+    width: 1920,
+    height: 1080,
+    sizeBytes: 1024,
+    container: 'mp4',
+    filename: 'grabacion-prueba.mp4',
+    hasThumbnail: true,
+  };
+  class ChunkedUploader {
+    onProgress: (p: unknown) => void = () => undefined;
+    sentBytes = 0;
+    async start() {}
+    enqueue(chunk: Blob) {
+      this.sentBytes += chunk.size;
+      this.onProgress({ sentBytes: this.sentBytes, pendingBytes: 0, retrying: false });
+    }
+    async finish(durationMs: number) {
+      return { ...video, durationMs, sizeBytes: this.sentBytes };
+    }
+    async abort() {}
+  }
+  return {
+    ChunkedUploader,
+    exportOnServer: vi.fn(async () => ({ video, already: true })),
+    videoFileUrl: (id: string, download = false) =>
+      `api/videos/${id}/file${download ? '?download=1' : ''}`,
+    uploadVideo: vi.fn(async () => video),
+    makeThumbnail: vi.fn(async () => null),
+    uploadThumbnail: vi.fn(async () => undefined),
+  };
+});
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -242,10 +275,11 @@ describe('flujo global de grabación', () => {
       s().startCountdown();
     });
     expect(s().status).toBe('countdown');
-    act(() => {
-      s().beginRecording();
+    await act(async () => {
+      await s().beginRecording();
     });
     expect(s().status).toBe('recording');
+    expect(s().streaming).toBe(true);
     expect(MockMediaRecorder.instances.length).toBe(1);
   }
 
@@ -266,7 +300,7 @@ describe('flujo global de grabación', () => {
       await s().finishRecording('user');
     });
     expect(s().status).toBe('preview');
-    expect(s().previewUrl).toBe('blob:mock-url');
+    expect(s().previewUrl).toBe('api/videos/00000000-0000-4000-8000-000000000001/file');
     expect(s().meta).not.toBeNull();
     expect(s().meta?.container).toBe('mp4');
     expect(s().meta?.width).toBe(1920);
@@ -278,7 +312,7 @@ describe('flujo global de grabación', () => {
       await s().startExport(PRESETS[0]); // YouTube 1080p == grabación → directa
     });
     expect(s().status).toBe('completed');
-    expect(s().downloadUrl).toBe('blob:mock-url');
+    expect(s().downloadUrl).toBe('api/videos/00000000-0000-4000-8000-000000000001/file?download=1');
     expect(s().downloadName).toMatch(/^grabacion-.*\.mp4$/);
 
     act(() => {
@@ -299,7 +333,7 @@ describe('flujo global de grabación', () => {
       (endedCall?.[1] as () => void)();
     });
     expect(s().status).toBe('preview');
-    expect(s().previewUrl).toBe('blob:mock-url');
+    expect(s().previewUrl).toBe('api/videos/00000000-0000-4000-8000-000000000001/file');
     expect(s().notice).toMatch(/compartir la pantalla/i);
   });
 
@@ -363,8 +397,8 @@ describe('flujo global de grabación', () => {
     act(() => {
       s().startCountdown();
     });
-    act(() => {
-      s().beginRecording();
+    await act(async () => {
+      await s().beginRecording();
     });
     expect(s().status).toBe('recording');
     const rec = MockMediaRecorder.instances[0];
